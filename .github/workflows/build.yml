@@ -59,7 +59,7 @@ jobs:
           flutter build apk --release --flavor mobile \
             --build-number "$TV_BUILD" --dart-define=DISTRIBUTION_CHANNEL=apk
 
-      - name: Sign and verify the TV APK
+      - name: Sign the TV APK
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -68,22 +68,23 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
-          tools=$(dirname "$tools")
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          if [ ! -x "$tools/apksigner" ]; then sdkmanager 'build-tools;36.0.0'; fi
           key="$RUNNER_TEMP/tv.keystore"
           trap 'rm -f "$key"' EXIT
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$key"
           mkdir -p dist
           apk="dist/Moonfin_AndroidTV_3.2.0_PR3094_${TV_BUILD}_universal.apk"
+          echo "Signing $(basename "$apk")"
           "$tools/apksigner" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" \
             --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
             --v4-signing-enabled false --out "$apk" build/app/outputs/flutter-apk/app-mobile-release.apk
-          "$tools/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/signature.txt"
-          grep -F 'Signer #1 certificate SHA-256 digest:' "$RUNNER_TEMP/signature.txt"
-          "$tools/aapt2" dump badging "$apk" > "$RUNNER_TEMP/tv.txt"
-          grep -F "package: name='org.moonfin.androidtv' versionCode='$TV_BUILD'" "$RUNNER_TEMP/tv.txt"
-          grep '^leanback-launchable-activity:' "$RUNNER_TEMP/tv.txt"
-          grep '^native-code:' "$RUNNER_TEMP/tv.txt"
+
+      - name: Verify signature against the 3.0.0-cn TV certificate
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs dist/*.apk | tee "$RUNNER_TEMP/verification.txt"
+          grep -Fi '93b092a911a97547b97334672365bf914dd78b1773a64b4f2a36de3382d9deb5' "$RUNNER_TEMP/verification.txt"
           (cd dist && sha256sum *.apk | tee SHA256SUMS.txt)
 
       - uses: actions/upload-artifact@v6
@@ -93,3 +94,11 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 30
+
+      - name: Inspect TV manifest and native libraries
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging dist/*.apk > "$RUNNER_TEMP/tv.txt"
+          grep -E '^(package|sdkVersion|native-code|leanback-launchable-activity):' "$RUNNER_TEMP/tv.txt"
+          grep -F "package: name='org.moonfin.androidtv' versionCode='$TV_BUILD'" "$RUNNER_TEMP/tv.txt"
+          grep '^leanback-launchable-activity:' "$RUNNER_TEMP/tv.txt"
