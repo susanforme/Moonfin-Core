@@ -78,7 +78,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Match the original 3.0.0-cn TV edition only in this disposable checkout.
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path('lib/l10n')
+          keep = {'app_en.arb', 'app_zh.arb'}
+          assert all((root / name).is_file() for name in keep)
+          for path in root.glob('app_*.arb'):
+              if path.name not in keep:
+                  path.unlink()
+          for path in root.glob('app_localizations*.dart'):
+              path.unlink()
+          PY
           flutter pub get
+          flutter gen-l10n
+          test -s lib/l10n/app_localizations_zh.dart
+          test -s lib/l10n/app_localizations_en.dart
           flutter build apk --release --flavor mobile \
             --target-platform=android-arm64 --split-per-abi \
             --android-project-arg=force-version-code-ignoring-abi=true \
@@ -118,7 +133,7 @@ jobs:
           trap 'rm -f "$key"' EXIT
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$key"
           mkdir -p dist
-          apk="dist/Moonfin_AndroidTV_3.2.0_PR3094_${TV_BUILD}_arm64-v8a.apk"
+          apk="dist/Moonfin_AndroidTV_3.2.0-cn_PR3094_${TV_BUILD}_arm64-v8a.apk"
           echo "Signing $(basename "$apk")"
           "$tools/apksigner" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" \
             --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
@@ -133,7 +148,7 @@ jobs:
 
       - uses: actions/upload-artifact@v6
         with:
-          name: Moonfin-AndroidTV-PR3094-c74d942-arm64-v8a
+          name: Moonfin-AndroidTV-CN-PR3094-c74d942-arm64-v8a
           path: dist/
           compression-level: 0
           if-no-files-found: error
